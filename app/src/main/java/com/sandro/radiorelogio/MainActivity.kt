@@ -19,13 +19,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -73,6 +82,7 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
     var now by remember { mutableStateOf(Date()) }
     var showAlarmDialog by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showMenu by remember { mutableStateOf(false) }
     var ringing by remember { mutableStateOf(startRing) }
     var sunriseActive by remember { mutableStateOf(startSunrise) }
     var sunriseProgress by remember { mutableStateOf(0f) }
@@ -168,14 +178,36 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
             modifier = Modifier.fillMaxSize().padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Topo: alarme à esquerda, AM/PM à direita.
+            // Topo: alarme à esquerda, menu de três pontinhos no canto superior direito.
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = if (settings.enabled) "ALARM ${"%02d:%02d".format(settings.hour, settings.minute)}" else "ALARM",
                     color = dimRed, fontSize = 15.sp, fontWeight = FontWeight.Bold
                 )
-                if (!settings.is24h) {
-                    Text(text = if (isPm) "PM" else "AM", color = dimRed, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (!settings.is24h) {
+                        Text(text = if (isPm) "PM" else "AM", color = dimRed, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box {
+                        IconButton(onClick = { showMenu = true }) {
+                            Icon(imageVector = Icons.Filled.MoreVert, contentDescription = "Menu", tint = dimRed)
+                        }
+                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Despertador") },
+                                onClick = { showMenu = false; showAlarmDialog = true }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Testar nascer do sol") },
+                                onClick = { showMenu = false; sunriseDurationSec = 30; sunriseProgress = 0f; sunriseActive = true }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Ajustes") },
+                                onClick = { showMenu = false; showSettings = true }
+                            )
+                        }
+                    }
                 }
             }
 
@@ -207,20 +239,8 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
                     Text("Parar nascer do sol")
                 }
             } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
-                    Button(
-                        onClick = { showAlarmDialog = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3A0D08), contentColor = LedRed)
-                    ) { Text("Despertador") }
-                    Button(
-                        onClick = { sunriseDurationSec = 30; sunriseProgress = 0f; sunriseActive = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3A0D08), contentColor = LedRed)
-                    ) { Text("Testar nascer do sol") }
-                    Button(
-                        onClick = { showSettings = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3A0D08), contentColor = LedRed)
-                    ) { Text("Ajustes") }
-                }
+                // Botões agora ficam no menu de três pontinhos no canto superior direito.
+                Spacer(modifier = Modifier.height(48.dp))
             }
             Spacer(modifier = Modifier.height(8.dp))
         }
@@ -244,8 +264,8 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
     }
 
     if (showAlarmDialog) {
-        var tmpHour by remember { mutableStateOf(settings.hour) }
-        var tmpMinute by remember { mutableStateOf(settings.minute) }
+        var tmpHourStr by remember { mutableStateOf("%02d".format(settings.hour)) }
+        var tmpMinuteStr by remember { mutableStateOf("%02d".format(settings.minute)) }
         var tmpMode by remember { mutableStateOf(settings.mode) }
         var tmpEnabled by remember { mutableStateOf(settings.enabled) }
         AlertDialog(
@@ -257,12 +277,31 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
                     verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
                     Text("Hora do alarme", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Text("Hora: %02d:%02d".format(tmpHour, tmpMinute), fontSize = 18.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = { tmpHour = (tmpHour + 1) % 24 }) { Text("Hora +") }
-                        Button(onClick = { tmpHour = (tmpHour + 23) % 24 }) { Text("Hora -") }
-                        Button(onClick = { tmpMinute = (tmpMinute + 5) % 60 }) { Text("Min +5") }
-                        Button(onClick = { tmpMinute = (tmpMinute + 55) % 60 }) { Text("Min -5") }
+                    Text("Digite a hora, só números", fontSize = 14.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = tmpHourStr,
+                            onValueChange = { v ->
+                                val digits = v.filter { it.isDigit() }.take(2)
+                                tmpHourStr = digits
+                            },
+                            label = { Text("Hora") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.width(96.dp)
+                        )
+                        Text(":", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        OutlinedTextField(
+                            value = tmpMinuteStr,
+                            onValueChange = { v ->
+                                val digits = v.filter { it.isDigit() }.take(2)
+                                tmpMinuteStr = digits
+                            },
+                            label = { Text("Min") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.width(96.dp)
+                        )
                     }
                     Text("Modo do alarme", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -291,7 +330,9 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
                     }
                     Button(
                         onClick = {
-                            save(settings.copy(hour = tmpHour, minute = tmpMinute, enabled = tmpEnabled, mode = tmpMode))
+                            val h = (tmpHourStr.toIntOrNull() ?: settings.hour).coerceIn(0, 23)
+                            val m = (tmpMinuteStr.toIntOrNull() ?: settings.minute).coerceIn(0, 59)
+                            save(settings.copy(hour = h, minute = m, enabled = tmpEnabled, mode = tmpMode))
                             showAlarmDialog = false
                         },
                         modifier = Modifier.fillMaxWidth()
