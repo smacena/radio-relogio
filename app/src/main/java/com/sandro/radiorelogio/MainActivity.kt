@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -43,6 +45,7 @@ import com.sandro.radiorelogio.data.AlarmMode
 import com.sandro.radiorelogio.data.AlarmPrefs
 import com.sandro.radiorelogio.data.AlarmSettings
 import com.sandro.radiorelogio.ui.LedRed
+import com.sandro.radiorelogio.ui.SevenSegmentDate
 import com.sandro.radiorelogio.ui.SevenSegmentTime
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -91,7 +94,6 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
         }
     }
 
-    // Relógio: atualiza a cada segundo.
     LaunchedEffect(Unit) {
         while (true) {
             now = Date()
@@ -99,7 +101,6 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
         }
     }
 
-    // Nascer do sol: avança o progresso e o brilho da tela.
     LaunchedEffect(sunriseActive) {
         if (!sunriseActive) return@LaunchedEffect
         val start = System.currentTimeMillis()
@@ -110,7 +111,6 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
             applyScreenBrightness(Sunrise.brightnessForProgress(p))
             if (p >= 1f) {
                 sunriseActive = false
-                // Se o modo inclui som, toca na hora do alarme.
                 if (settings.mode != AlarmMode.SUNRISE_ONLY) ringing = true
                 break
             }
@@ -118,7 +118,6 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
         }
     }
 
-    // Toca o alarme clássico quando entra em ringing.
     LaunchedEffect(ringing) {
         if (ringing) {
             val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
@@ -132,7 +131,6 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
         }
     }
 
-    // Brilho da tela fora do nascer do sol.
     LaunchedEffect(settings.brightness, settings.keepScreenOn) {
         if (!sunriseActive && !ringing) applyScreenBrightness(settings.brightness)
         val activity = context as? ComponentActivity
@@ -154,60 +152,70 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
     val hoursStr = "%02d".format(displayHour)
     val minutesStr = "%02d".format(minute)
     val secondsStr = "%02d".format(second)
-    val dateStr = SimpleDateFormat("EEE, d MMM yyyy", Locale("pt", "BR")).format(now)
+    // Data no formato DD/MM/YYYY, ex: 11/12/2026, no mesmo estilo do relógio.
+    val dateStr = SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR")).format(now)
 
-    // Fundo: preto ou avermelhado, como no mostrador da foto.
-    // O avermelhado é um vermelho bem escuro, não vivo, para não cansar à noite.
     val backgroundColor = when {
         sunriseActive -> Sunrise.colorForProgress(sunriseProgress)
         settings.backgroundReddish -> Color(0xFF2E0A05)
         else -> Color.Black
     }
-    // Brilho do mostrador: controla a intensidade do vermelho dos dígitos.
     val ledColor = if (sunriseActive) Color.White else LedRed.copy(alpha = settings.displayBrightness.coerceIn(0.2f, 1f))
     val dimRed = LedRed.copy(alpha = 0.55f)
 
-    Box(
-        modifier = Modifier.fillMaxSize().background(backgroundColor).padding(16.dp)
-    ) {
-        Column(modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    Box(modifier = Modifier.fillMaxSize().background(backgroundColor)) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Topo: alarme à esquerda, AM/PM à direita.
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = if (settings.enabled) "ALARM ${"%02d:%02d".format(settings.hour, settings.minute)}" else "ALARM",
-                    color = dimRed, fontSize = 14.sp, fontWeight = FontWeight.Bold
+                    color = dimRed, fontSize = 15.sp, fontWeight = FontWeight.Bold
                 )
-                Text(text = dateStr, color = dimRed, fontSize = 14.sp)
-            }
-            if (!settings.is24h) {
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    Text(text = if (isPm) "PM" else "AM", color = dimRed, fontSize = 13.sp)
+                if (!settings.is24h) {
+                    Text(text = if (isPm) "PM" else "AM", color = dimRed, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            // Mostrador principal, como na foto: dígitos vermelhos alongados.
-            SevenSegmentTime(hours = hoursStr, minutes = minutesStr, seconds = secondsStr, color = ledColor)
-            Spacer(modifier = Modifier.height(6.dp))
-            // Faixinha decorativa, só visual, imitando a escala do rádio da foto. Não é rádio.
-            Text(text = "FM  88  92  98  104  108  MHz    •    AM  530  800  1000  1300  1700  kHz", color = dimRed.copy(alpha = 0.5f), fontSize = 10.sp)
+
             Spacer(modifier = Modifier.weight(1f))
+
+            // Relógio no meio da tela, ocupando cerca de 80% da largura.
+            Box(modifier = Modifier.fillMaxWidth(0.85f), contentAlignment = Alignment.Center) {
+                SevenSegmentTime(hours = hoursStr, minutes = minutesStr, seconds = secondsStr, color = ledColor)
+            }
+
+            Spacer(modifier = Modifier.height(28.dp))
+
+            // Data no mesmo estilo do relógio, DD/MM/YYYY.
+            SevenSegmentDate(date = dateStr, color = ledColor)
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = "FM  88  92  98  104  108  MHz    •    AM  530  800  1000  1300  1700  kHz",
+                color = dimRed.copy(alpha = 0.5f), fontSize = 11.sp
+            )
+
+            Spacer(modifier = Modifier.weight(1f))
+
             if (sunriseActive) {
-                Text(text = "Nascer do sol  ${(sunriseProgress * 100).toInt()}%", color = Color.White, fontSize = 16.sp)
-                Spacer(modifier = Modifier.height(12.dp))
+                Text(text = "Nascer do sol  ${(sunriseProgress * 100).toInt()}%", color = Color.White, fontSize = 18.sp)
+                Spacer(modifier = Modifier.height(16.dp))
                 Button(onClick = { sunriseActive = false; applyScreenBrightness(settings.brightness) }) {
                     Text("Parar nascer do sol")
                 }
             } else {
-                Row(horizontalArrangement = Arrangement.Center) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
                     Button(
                         onClick = { showAlarmDialog = true },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3A0D08), contentColor = LedRed)
                     ) { Text("Despertador") }
-                    Spacer(modifier = Modifier.width(10.dp))
                     Button(
                         onClick = { sunriseDurationSec = 30; sunriseProgress = 0f; sunriseActive = true },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3A0D08), contentColor = LedRed)
                     ) { Text("Testar nascer do sol") }
-                    Spacer(modifier = Modifier.width(10.dp))
                     Button(
                         onClick = { showSettings = true },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3A0D08), contentColor = LedRed)
@@ -238,36 +246,56 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
     if (showAlarmDialog) {
         var tmpHour by remember { mutableStateOf(settings.hour) }
         var tmpMinute by remember { mutableStateOf(settings.minute) }
-        var tmpEnabled by remember { mutableStateOf(settings.enabled) }
         var tmpMode by remember { mutableStateOf(settings.mode) }
+        var tmpEnabled by remember { mutableStateOf(settings.enabled) }
         AlertDialog(
             onDismissRequest = { showAlarmDialog = false },
-            title = { Text("Despertador") },
+            title = { Text("Despertador", fontSize = 20.sp, fontWeight = FontWeight.Bold) },
             text = {
-                Column {
-                    Text("Hora: %02d:%02d".format(tmpHour, tmpMinute))
-                    Row {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                ) {
+                    Text("Hora do alarme", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("Hora: %02d:%02d".format(tmpHour, tmpMinute), fontSize = 18.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(onClick = { tmpHour = (tmpHour + 1) % 24 }) { Text("Hora +") }
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(onClick = { tmpHour = (tmpHour + 23) % 24 }) { Text("Hora -") }
                         Button(onClick = { tmpMinute = (tmpMinute + 5) % 60 }) { Text("Min +5") }
+                        Button(onClick = { tmpMinute = (tmpMinute + 55) % 60 }) { Text("Min -5") }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text("Modo do alarme:")
-                    listOf(AlarmMode.CLASSIC to "Clássico (só som)", AlarmMode.SUNRISE_ONLY to "Só nascer do sol (só luz)", AlarmMode.BOTH to "Os dois (luz + som)").forEach { (mode, label) ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { tmpMode = mode }) {
-                                Text(if (tmpMode == mode) "● $label" else "○ $label")
-                            }
+                    Text("Modo do alarme", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            AlarmMode.CLASSIC to "Clássico (só som)",
+                            AlarmMode.SUNRISE_ONLY to "Só nascer do sol (só luz)",
+                            AlarmMode.BOTH to "Os dois (luz + som)"
+                        ).forEach { (mode, label) ->
+                            Button(
+                                onClick = { tmpMode = mode },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (tmpMode == mode) Color(0xFF3A0D08) else Color(0xFF222222),
+                                    contentColor = Color.White
+                                )
+                            ) { Text(if (tmpMode == mode) "● $label" else "○ $label") }
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Ativado")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Alarme ativado", fontSize = 16.sp)
                         Switch(checked = tmpEnabled, onCheckedChange = { tmpEnabled = it })
                     }
-                    TextButton(onClick = {
-                        save(settings.copy(hour = tmpHour, minute = tmpMinute, enabled = tmpEnabled, mode = tmpMode))
-                        showAlarmDialog = false
-                    }) { Text("Salvar alarme") }
+                    Button(
+                        onClick = {
+                            save(settings.copy(hour = tmpHour, minute = tmpMinute, enabled = tmpEnabled, mode = tmpMode))
+                            showAlarmDialog = false
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Salvar alarme") }
                 }
             },
             confirmButton = { TextButton(onClick = { showAlarmDialog = false }) { Text("Fechar") } }
@@ -277,34 +305,63 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
     if (showSettings) {
         AlertDialog(
             onDismissRequest = { showSettings = false },
-            title = { Text("Ajustes") },
+            title = { Text("Ajustes", fontSize = 20.sp, fontWeight = FontWeight.Bold) },
             text = {
-                Column {
-                    Text("Fundo do mostrador")
-                    Row {
-                        Button(onClick = { save(settings.copy(backgroundReddish = false)) }) { Text("Preto") }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Button(onClick = { save(settings.copy(backgroundReddish = true)) }) { Text("Avermelhado") }
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(20.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Fundo do mostrador", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = { save(settings.copy(backgroundReddish = false)) },
+                                modifier = Modifier.weight(1f)
+                            ) { Text(if (!settings.backgroundReddish) "● Preto" else "Preto") }
+                            Button(
+                                onClick = { save(settings.copy(backgroundReddish = true)) },
+                                modifier = Modifier.weight(1f)
+                            ) { Text(if (settings.backgroundReddish) "● Avermelhado" else "Avermelhado") }
+                        }
                     }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text("Brilho do mostrador: ${(settings.displayBrightness * 100).toInt()}%")
-                    Slider(value = settings.displayBrightness, onValueChange = { save(settings.copy(displayBrightness = it)) }, valueRange = 0.2f..1f)
-                    Text("Brilho da tela: ${(settings.brightness * 100).toInt()}%")
-                    Slider(value = settings.brightness, onValueChange = { save(settings.copy(brightness = it)) }, valueRange = 0.1f..1f)
-                    Text("Nascer do sol: ${settings.sunriseMinutes} min antes")
-                    Row {
-                        listOf(20, 30, 40).forEach { d ->
-                            TextButton(onClick = { save(settings.copy(sunriseMinutes = d)) }) {
-                                Text(if (settings.sunriseMinutes == d) "● $d min" else "$d min")
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Brilho do mostrador: ${(settings.displayBrightness * 100).toInt()}%", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Slider(value = settings.displayBrightness, onValueChange = { save(settings.copy(displayBrightness = it)) }, valueRange = 0.2f..1f)
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Brilho da tela: ${(settings.brightness * 100).toInt()}%", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Slider(value = settings.brightness, onValueChange = { save(settings.copy(brightness = it)) }, valueRange = 0.1f..1f)
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Nascer do sol: ${settings.sunriseMinutes} min antes do alarme", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            listOf(20, 30, 40).forEach { d ->
+                                Button(
+                                    onClick = { save(settings.copy(sunriseMinutes = d)) },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text(if (settings.sunriseMinutes == d) "● $d min" else "$d min") }
                             }
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Formato 24h")
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Formato 24h", fontSize = 16.sp)
                         Switch(checked = settings.is24h, onCheckedChange = { save(settings.copy(is24h = it)) })
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Manter tela ligada")
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Manter tela ligada", fontSize = 16.sp)
                         Switch(checked = settings.keepScreenOn, onCheckedChange = { save(settings.copy(keepScreenOn = it)) })
                     }
                 }
