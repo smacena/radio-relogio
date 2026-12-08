@@ -12,7 +12,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -38,30 +38,65 @@ fun SevenSegmentDigit(
     char: Char,
     width: Dp = 118.dp,
     height: Dp = 216.dp,
-    color: Color = LedRed
+    color: Color = LedRed,
+    pointed: Boolean = true
 ) {
     val segs = SEGMENTS[char] ?: SEGMENTS['8']!!
     Canvas(modifier = Modifier.size(width, height)) {
         val w = size.width
         val h = size.height
         val t = w * 0.16f // espessura do segmento
-        val gap = 4f
-        fun rect(x: Float, y: Float, rw: Float, rh: Float, on: Boolean) {
-            drawRoundRect(
-                color = if (on) color else LedOff,
-                topLeft = Offset(x, y),
-                size = Size(rw, rh),
-                cornerRadius = CornerRadius(3f, 3f)
-            )
+        val gap = 7f // separação para os segmentos não encostarem um no outro
+        val col = color
+        val off = LedOff
+
+        fun hSegment(x: Float, y: Float, rw: Float, on: Boolean) {
+            val c = if (on) col else off
+            if (pointed) {
+                // Segmento horizontal com pontas afiadas nas extremidades.
+                val p = Path().apply {
+                    moveTo(x, y + t / 2)
+                    lineTo(x + t / 2, y)
+                    lineTo(x + rw - t / 2, y)
+                    lineTo(x + rw, y + t / 2)
+                    lineTo(x + rw - t / 2, y + t)
+                    lineTo(x + t / 2, y + t)
+                    close()
+                }
+                drawPath(p, c)
+            } else {
+                drawRoundRect(c, topLeft = Offset(x, y), size = Size(rw, t), cornerRadius = CornerRadius(3f, 3f))
+            }
         }
-        // a: topo horizontal, f: sup-esq, b: sup-dir, g: meio, e: inf-esq, c: inf-dir, d: base
-        rect(gap, 0f, w - gap * 2, t, segs[0])
-        rect(0f, gap, t, h / 2 - t - gap, segs[5])
-        rect(w - t, gap, t, h / 2 - t - gap, segs[1])
-        rect(gap, h / 2 - t / 2, w - gap * 2, t, segs[6])
-        rect(0f, h / 2 + gap, t, h / 2 - t - gap, segs[4])
-        rect(w - t, h / 2 + gap, t, h / 2 - t - gap, segs[2])
-        rect(gap, h - t, w - gap * 2, t, segs[3])
+
+        fun vSegment(x: Float, y: Float, rh: Float, on: Boolean) {
+            val c = if (on) col else off
+            if (pointed) {
+                // Segmento vertical com pontas afiadas nas extremidades.
+                val p = Path().apply {
+                    moveTo(x + t / 2, y)
+                    lineTo(x + t, y + t / 2)
+                    lineTo(x + t, y + rh - t / 2)
+                    lineTo(x + t / 2, y + rh)
+                    lineTo(x, y + rh - t / 2)
+                    lineTo(x, y + t / 2)
+                    close()
+                }
+                drawPath(p, c)
+            } else {
+                drawRoundRect(c, topLeft = Offset(x, y), size = Size(t, rh), cornerRadius = CornerRadius(3f, 3f))
+            }
+        }
+
+        val halfH = h / 2
+        // a: topo, f: sup-esq, b: sup-dir, g: meio, e: inf-esq, c: inf-dir, d: base
+        hSegment(gap, 0f, w - gap * 2, segs[0])
+        vSegment(0f, gap, halfH - t - gap, segs[5])
+        vSegment(w - t, gap, halfH - t - gap, segs[1])
+        hSegment(gap, halfH - t / 2, w - gap * 2, segs[6])
+        vSegment(0f, halfH + gap, halfH - t - gap, segs[4])
+        vSegment(w - t, halfH + gap, halfH - t - gap, segs[2])
+        hSegment(gap, h - t, w - gap * 2, segs[3])
     }
 }
 
@@ -89,13 +124,13 @@ fun SevenSegmentSlash(color: Color = LedRed, width: Dp = 28.dp, height: Dp = 56.
 @Composable
 fun SevenSegmentTime(hours: String, minutes: String, seconds: String? = null, color: Color = LedRed) {
     Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-        hours.forEach { SevenSegmentDigit(it, color = color) }
+        hours.forEach { SevenSegmentDigit(it, color = color, pointed = true) }
         SevenSegmentColon(color = color)
-        minutes.forEach { SevenSegmentDigit(it, color = color) }
+        minutes.forEach { SevenSegmentDigit(it, color = color, pointed = true) }
         if (seconds != null) {
             Spacer(modifier = Modifier.width(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                seconds.forEach { SevenSegmentDigit(it, width = 52.dp, height = 96.dp, color = color) }
+                seconds.forEach { SevenSegmentDigit(it, width = 52.dp, height = 96.dp, color = color, pointed = true) }
             }
         }
     }
@@ -103,12 +138,13 @@ fun SevenSegmentTime(hours: String, minutes: String, seconds: String? = null, co
 
 @Composable
 fun SevenSegmentDate(date: String, color: Color = LedRed) {
-    // date no formato DD/MM/YYYY, ex: 11/12/2026, no mesmo estilo do relógio.
+    // Data no formato DD/MM/YYYY, ex: 11/12/2026, no mesmo estilo do relógio,
+    // mas com as barras normais (sem pontas), só os números do relógio são pontudos.
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         date.forEach { ch ->
             when (ch) {
                 '/' -> SevenSegmentSlash(color = color)
-                else -> SevenSegmentDigit(ch, width = 30.dp, height = 56.dp, color = color)
+                else -> SevenSegmentDigit(ch, width = 30.dp, height = 56.dp, color = color, pointed = false)
             }
         }
     }
