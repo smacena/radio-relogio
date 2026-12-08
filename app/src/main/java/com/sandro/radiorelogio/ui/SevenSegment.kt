@@ -1,6 +1,7 @@
 package com.sandro.radiorelogio.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
@@ -11,6 +12,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -34,8 +36,8 @@ private val SEGMENTS = mapOf(
 @Composable
 fun SevenSegmentDigit(
     char: Char,
-    width: Dp = 56.dp,
-    height: Dp = 104.dp,
+    width: Dp = 118.dp,
+    height: Dp = 216.dp,
     color: Color = LedRed
 ) {
     val segs = SEGMENTS[char] ?: SEGMENTS['8']!!
@@ -43,13 +45,13 @@ fun SevenSegmentDigit(
         val w = size.width
         val h = size.height
         val t = w * 0.16f // espessura do segmento
-        val gap = 2f
+        val gap = 4f
         fun rect(x: Float, y: Float, rw: Float, rh: Float, on: Boolean) {
             drawRoundRect(
                 color = if (on) color else LedOff,
                 topLeft = Offset(x, y),
                 size = Size(rw, rh),
-                cornerRadius = CornerRadius(2f, 2f)
+                cornerRadius = CornerRadius(3f, 3f)
             )
         }
         // a: topo horizontal, f: sup-esq, b: sup-dir, g: meio, e: inf-esq, c: inf-dir, d: base
@@ -64,24 +66,49 @@ fun SevenSegmentDigit(
 }
 
 @Composable
-fun SevenSegmentColon(color: Color = LedRed) {
-    Canvas(modifier = Modifier.size(18.dp, 104.dp)) {
-        val r = 7f
+fun SevenSegmentColon(color: Color = LedRed, height: Dp = 216.dp) {
+    Canvas(modifier = Modifier.size(36.dp, height)) {
+        val r = 11f
         drawCircle(color = color, radius = r, center = Offset(size.width / 2, size.height * 0.32f))
         drawCircle(color = color, radius = r, center = Offset(size.width / 2, size.height * 0.68f))
     }
 }
 
 @Composable
+fun SevenSegmentSlash(color: Color = LedRed, width: Dp = 28.dp, height: Dp = 56.dp) {
+    Canvas(modifier = Modifier.size(width, height)) {
+        drawLine(
+            color = color,
+            start = Offset(size.width * 0.75f, 0f),
+            end = Offset(size.width * 0.25f, size.height),
+            strokeWidth = 7f
+        )
+    }
+}
+
+@Composable
 fun SevenSegmentTime(hours: String, minutes: String, seconds: String? = null, color: Color = LedRed) {
-    Row {
+    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
         hours.forEach { SevenSegmentDigit(it, color = color) }
         SevenSegmentColon(color = color)
         minutes.forEach { SevenSegmentDigit(it, color = color) }
         if (seconds != null) {
-            Spacer(modifier = Modifier.width(14.dp))
-            Row {
-                seconds.forEach { SevenSegmentDigit(it, width = 28.dp, height = 52.dp, color = color) }
+            Spacer(modifier = Modifier.width(18.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                seconds.forEach { SevenSegmentDigit(it, width = 52.dp, height = 96.dp, color = color) }
+            }
+        }
+    }
+}
+
+@Composable
+fun SevenSegmentDate(date: String, color: Color = LedRed) {
+    // date no formato DD/MM/YYYY, ex: 11/12/2026, no mesmo estilo do relógio.
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        date.forEach { ch ->
+            when (ch) {
+                '/' -> SevenSegmentSlash(color = color)
+                else -> SevenSegmentDigit(ch, width = 30.dp, height = 56.dp, color = color)
             }
         }
     }
