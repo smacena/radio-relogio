@@ -13,13 +13,16 @@ object AlarmScheduler {
     const val ACTION_SUNRISE_START = "com.sandro.radiorelogio.ALARM_SUNRISE_START"
     const val ACTION_RING = "com.sandro.radiorelogio.ALARM_RING"
 
-    fun schedule(context: Context) {
+    fun schedule(context: Context, forceNextDay: Boolean = false) {
         val prefs = AlarmPrefs(context)
         val s = prefs.load()
         if (!s.enabled) {
             cancel(context)
             return
         }
+        // Limpa disparos anteriores: sem isso, trocar de modo (ex.: ambos -> clássico)
+        // deixava o nascer do sol antigo agendado, e vice-versa.
+        cancel(context)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
         val alarmCal = Calendar.getInstance().apply {
@@ -27,7 +30,7 @@ object AlarmScheduler {
             set(Calendar.MINUTE, s.minute)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
-            if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR, 1)
+            if (forceNextDay || timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR, 1)
         }
 
         // Toca o som na hora do alarme, exceto no modo só nascer do sol.
@@ -62,7 +65,8 @@ object AlarmScheduler {
 
     fun cancel(context: Context) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        listOf(1 to ACTION_SUNRISE_START, 2 to ACTION_RING).forEach { (code, action) ->
+        // Inclui o código 3 (soneca), que antes não era cancelado.
+        listOf(1 to ACTION_SUNRISE_START, 2 to ACTION_RING, 3 to ACTION_RING).forEach { (code, action) ->
             val intent = Intent(context, AlarmReceiver::class.java).apply { this.action = action }
             val pending = PendingIntent.getBroadcast(context, code, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             alarmManager.cancel(pending)
