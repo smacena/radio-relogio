@@ -12,17 +12,21 @@ import java.util.Calendar
 object AlarmScheduler {
     const val ACTION_SUNRISE_START = "com.sandro.radiorelogio.ALARM_SUNRISE_START"
     const val ACTION_RING = "com.sandro.radiorelogio.ALARM_RING"
+    const val EXTRA_SNOOZE = "com.sandro.radiorelogio.EXTRA_SNOOZE"
 
     fun schedule(context: Context, forceNextDay: Boolean = false) {
         val prefs = AlarmPrefs(context)
         val s = prefs.load()
         if (!s.enabled) {
-            cancel(context)
+            // Desativar cancela tudo, inclusive a soneca pendente.
+            cancel(context, includeSnooze = true)
             return
         }
         // Limpa disparos anteriores: sem isso, trocar de modo (ex.: ambos -> clássico)
         // deixava o nascer do sol antigo agendado, e vice-versa.
-        cancel(context)
+        // A soneca NÃO entra aqui: salvar qualquer ajuste (ex.: arrastar o
+        // slider de brilho) chama schedule() e não pode cancelar a soneca.
+        cancel(context, includeSnooze = false)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
         val alarmCal = Calendar.getInstance().apply {
@@ -45,9 +49,18 @@ object AlarmScheduler {
             val sunriseCal = Calendar.getInstance().apply {
                 timeInMillis = alarmCal.timeInMillis - s.sunriseMinutes * 60L * 1000L
             }
-            val sunriseIntent = Intent(context, AlarmReceiver::class.java).apply { action = ACTION_SUNRISE_START }
-            val sunrisePending = PendingIntent.getBroadcast(context, 1, sunriseIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            setExact(alarmManager, sunriseCal.timeInMillis, sunrisePending)
+            // Só agenda se o início ainda está no futuro. Se o alarme foi
+            // marcado para daqui a menos que sunriseMinutes (ou o aparelho
+            // reiniciou / um ajuste foi salvo já dentro da janela), o
+            // horário calculado fica no passado e o AlarmManager dispararia
+            // na hora, reiniciando o nascer do sol do zero e estendendo a
+            // luz para depois do alarme. Nesse dia vale só o som na hora
+            // certa; o nascer do sol volta no dia seguinte.
+            if (sunriseCal.timeInMillis > System.currentTimeMillis()) {
+                val sunriseIntent = Intent(context, AlarmReceiver::class.java).apply { action = ACTION_SUNRISE_START }
+                val sunrisePending = PendingIntent.getBroadcast(context, 1, sunriseIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                setExact(alarmManager, sunriseCal.timeInMillis, sunrisePending)
+            }
         }
     }
 
@@ -63,10 +76,16 @@ object AlarmScheduler {
         }
     }
 
-    fun cancel(context: Context) {
+    fun cancel(context: Context, includeSnooze: Boolean = true) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        // Inclui o código 3 (soneca), que antes não era cancelado.
-        listOf(1 to ACTION_SUNRISE_START, 2 to ACTION_RING, 3 to ACTION_RING).forEach { (code, action) ->
+        // Código 3 é a soneca: só cancela ao desativar o alarme, não a
+        // cada reagendamento (salvar ajustes chama schedule()).
+        val targets = if (includeSnooze) {
+            listOf(1 to ACTION_SUNRISE_START, 2 to ACTION_RING, 3 to ACTION_RING)
+        } else {
+            listOf(1 to ACTION_SUNRISE_START, 2 to ACTION_RING)
+        }
+        targets.forEach { (code, action) ->
             val intent = Intent(context, AlarmReceiver::class.java).apply { this.action = action }
             val pending = PendingIntent.getBroadcast(context, code, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             alarmManager.cancel(pending)
@@ -77,7 +96,10 @@ object AlarmScheduler {
     fun snooze(context: Context) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val time = System.currentTimeMillis() + 9L * 60L * 1000L
-        val intent = Intent(context, AlarmReceiver::class.java).apply { action = ACTION_RING }
+        val intent = Intent(context, AlarmReceiver::class.java).apply {
+            action = ACTION_RING
+            putExtra(EXTRA_SNOOZE, true)
+        }
         val pending = PendingIntent.getBroadcast(context, 3, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         setExact(alarmManager, time, pending)
     }

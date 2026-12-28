@@ -1,7 +1,15 @@
 package com.sandro.radiorelogio
 
+import android.Manifest
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.PackageManager
 import android.media.Ringtone
 import android.media.RingtoneManager
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -48,6 +56,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sandro.radiorelogio.alarm.AlarmReceiver
 import com.sandro.radiorelogio.alarm.AlarmScheduler
 import com.sandro.radiorelogio.alarm.Sunrise
 import com.sandro.radiorelogio.data.AlarmMode
@@ -65,9 +74,30 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Acorda a tela e aparece por cima da tela de bloqueio quando o
+        // alarme dispara com o aparelho bloqueado.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
+        // A notificação full-screen do alarme já cumpriu o papel ao abrir
+        // esta tela; remove para não ficar pendurada na barra.
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+            .cancel(AlarmReceiver.NOTIFICATION_ID)
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         val startSunrise = intent?.getBooleanExtra("sunrise", false) ?: false
         val startRing = intent?.getBooleanExtra("ring", false) ?: false
+        // Sem permissão de notificações (Android 13+), o alarme em segundo
+        // plano/bloqueado não consegue abrir a tela sozinho. Pede só na
+        // abertura normal do relógio — nunca por cima do nascer do sol ou
+        // do alarme tocando, onde o diálogo atrapalharia dispensar/soneca.
+        if (!startSunrise && !startRing &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1002)
+        }
         setContent {
             RadioRelogioApp(startSunrise = startSunrise, startRing = startRing)
         }
@@ -85,6 +115,7 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
     var showMenu by remember { mutableStateOf(false) }
     var ringing by remember { mutableStateOf(startRing) }
     var sunriseActive by remember { mutableStateOf(startSunrise) }
+    var sunriseFinished by remember { mutableStateOf(false) }
     var sunriseProgress by remember { mutableStateOf(0f) }
     var sunriseDurationSec by remember { mutableStateOf(settings.sunriseMinutes * 60) }
     var ringtone by remember { mutableStateOf<Ringtone?>(null) }
@@ -121,7 +152,16 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
             applyScreenBrightness(Sunrise.brightnessForProgress(p))
             if (p >= 1f) {
                 sunriseActive = false
-                if (settings.mode != AlarmMode.SUNRISE_ONLY) ringing = true
+                // Mantém a luz no máximo ao terminar: apagar exatamente na
+                // hora do alarme anularia o modo só nascer do sol. Quem
+                // encerra é o usuário no botão, ou o disparo do som (que
+                // abre uma tela nova) nos outros modos.
+                sunriseFinished = true
+                // Sem tocar aqui: o som já tem disparo próprio no
+                // AlarmManager na hora do alarme. Tocar ao fim do nascer
+                // do sol fazia o "Testar nascer do sol" terminar tocando
+                // o despertador, e duplicava/atrasava o toque real.
+                sunriseDurationSec = settings.sunriseMinutes * 60
                 break
             }
             delay(500)
@@ -129,23 +169,37 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
     }
 
     LaunchedEffect(ringing) {
+        val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+        }
         if (ringing) {
+            applyScreenBrightness(1f)
             val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-            val r = RingtoneManager.getRingtone(context, uri)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val r = uri?.let { RingtoneManager.getRingtone(context, it) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) r?.isLooping = true
             ringtone = r
             r?.play()
+            vibrator.vibrate(
+                VibrationEffect.createWaveform(longArrayOf(0, 500, 500), 0)
+            )
         } else {
             ringtone?.stop()
             ringtone = null
-            applyScreenBrightness(settings.brightness)
+            vibrator.cancel()
+            if (!sunriseFinished) applyScreenBrightness(settings.brightness)
         }
     }
 
-    LaunchedEffect(settings.brightness, settings.keepScreenOn) {
-        if (!sunriseActive && !ringing) applyScreenBrightness(settings.brightness)
+    LaunchedEffect(settings.brightness, settings.keepScreenOn, sunriseActive, sunriseFinished, ringing) {
+        if (!sunriseActive && !sunriseFinished && !ringing) applyScreenBrightness(settings.brightness)
         val activity = context as? ComponentActivity
         activity?.window?.let { w ->
-            if (settings.keepScreenOn) w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (settings.keepScreenOn || sunriseActive || sunriseFinished || ringing) w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             else w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
@@ -167,10 +221,12 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
 
     val backgroundColor = when {
         sunriseActive -> Sunrise.colorForProgress(sunriseProgress)
+        sunriseFinished -> Sunrise.colorForProgress(1f)
+        ringing && settings.mode != AlarmMode.CLASSIC -> Sunrise.colorForProgress(1f)
         settings.backgroundReddish -> Color(0xFF2E0A05)
         else -> Color.Black
     }
-    val ledColor = if (sunriseActive) Color.White else LedRed.copy(alpha = settings.displayBrightness.coerceIn(0.2f, 1f))
+    val ledColor = if (sunriseActive || sunriseFinished || (ringing && settings.mode != AlarmMode.CLASSIC)) Color.White else LedRed.copy(alpha = settings.displayBrightness.coerceIn(0.2f, 1f))
     val dimRed = LedRed.copy(alpha = 0.55f)
 
     Box(modifier = Modifier.fillMaxSize().background(backgroundColor)) {
@@ -200,7 +256,7 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
                             )
                             DropdownMenuItem(
                                 text = { Text("Testar nascer do sol") },
-                                onClick = { showMenu = false; sunriseDurationSec = 30; sunriseProgress = 0f; sunriseActive = true }
+                                onClick = { showMenu = false; sunriseDurationSec = 30; sunriseProgress = 0f; sunriseFinished = false; sunriseActive = true }
                             )
                             DropdownMenuItem(
                                 text = { Text("Ajustes") },
@@ -232,11 +288,20 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
 
             Spacer(modifier = Modifier.weight(1f))
 
-            if (sunriseActive) {
-                Text(text = "Nascer do sol  ${(sunriseProgress * 100).toInt()}%", color = Color.White, fontSize = 18.sp)
+            if (sunriseActive || sunriseFinished) {
+                Text(
+                    text = if (sunriseFinished) "Nascer do sol  100%" else "Nascer do sol  ${(sunriseProgress * 100).toInt()}%",
+                    color = Color.White, fontSize = 18.sp
+                )
                 Spacer(modifier = Modifier.height(16.dp))
-                Button(onClick = { sunriseActive = false; applyScreenBrightness(settings.brightness) }) {
-                    Text("Parar nascer do sol")
+                Button(onClick = {
+                    sunriseActive = false
+                    sunriseFinished = false
+                    sunriseProgress = 0f
+                    sunriseDurationSec = settings.sunriseMinutes * 60
+                    applyScreenBrightness(settings.brightness)
+                }) {
+                    Text(if (sunriseFinished) "Encerrar nascer do sol" else "Parar nascer do sol")
                 }
             } else {
                 // Botões agora ficam no menu de três pontinhos no canto superior direito.
