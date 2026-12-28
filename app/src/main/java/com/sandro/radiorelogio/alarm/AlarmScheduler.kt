@@ -12,6 +12,7 @@ import java.util.Calendar
 object AlarmScheduler {
     const val ACTION_SUNRISE_START = "com.sandro.radiorelogio.ALARM_SUNRISE_START"
     const val ACTION_RING = "com.sandro.radiorelogio.ALARM_RING"
+    const val ACTION_RESCHEDULE = "com.sandro.radiorelogio.ALARM_RESCHEDULE"
     const val EXTRA_SNOOZE = "com.sandro.radiorelogio.EXTRA_SNOOZE"
 
     fun schedule(context: Context, forceNextDay: Boolean = false) {
@@ -42,6 +43,18 @@ object AlarmScheduler {
             val ringIntent = Intent(context, AlarmReceiver::class.java).apply { action = ACTION_RING }
             val ringPending = PendingIntent.getBroadcast(context, 2, ringIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             setExact(alarmManager, alarmCal.timeInMillis, ringPending)
+        } else {
+            // Só nascer do sol: disparo silencioso na hora do alarme só
+            // para reagendar o dia seguinte. Reagendar no início do
+            // nascer do sol quebrava dois casos: alarme logo depois da
+            // meia-noite (nascer 23:40, alarme 00:10) pulava a noite
+            // seguinte, e ajuste/boot dentro da janela do nascer do sol
+            // (início já passado, sem disparo de som) matava a cadeia
+            // diária. Na hora do alarme, forceNextDay sempre cai no dia
+            // certo, e este disparo existe mesmo se o nascer foi pulado.
+            val rescheduleIntent = Intent(context, AlarmReceiver::class.java).apply { action = ACTION_RESCHEDULE }
+            val reschedulePending = PendingIntent.getBroadcast(context, 4, rescheduleIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            setExact(alarmManager, alarmCal.timeInMillis, reschedulePending)
         }
 
         // Nascer do sol começa antes, exceto no modo clássico.
@@ -81,9 +94,9 @@ object AlarmScheduler {
         // Código 3 é a soneca: só cancela ao desativar o alarme, não a
         // cada reagendamento (salvar ajustes chama schedule()).
         val targets = if (includeSnooze) {
-            listOf(1 to ACTION_SUNRISE_START, 2 to ACTION_RING, 3 to ACTION_RING)
+            listOf(1 to ACTION_SUNRISE_START, 2 to ACTION_RING, 3 to ACTION_RING, 4 to ACTION_RESCHEDULE)
         } else {
-            listOf(1 to ACTION_SUNRISE_START, 2 to ACTION_RING)
+            listOf(1 to ACTION_SUNRISE_START, 2 to ACTION_RING, 4 to ACTION_RESCHEDULE)
         }
         targets.forEach { (code, action) ->
             val intent = Intent(context, AlarmReceiver::class.java).apply { this.action = action }

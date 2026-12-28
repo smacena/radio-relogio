@@ -35,6 +35,7 @@
             <intent-filter>
                 <action android:name="com.sandro.radiorelogio.ALARM_SUNRISE_START" />
                 <action android:name="com.sandro.radiorelogio.ALARM_RING" />
+                <action android:name="com.sandro.radiorelogio.ALARM_RESCHEDULE" />
             </intent-filter>
         </receiver>
         <receiver

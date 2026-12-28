@@ -15,11 +15,15 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.sandro.radiorelogio.MainActivity
-import com.sandro.radiorelogio.data.AlarmMode
-import com.sandro.radiorelogio.data.AlarmPrefs
 
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // Modo só nascer do sol: na hora do alarme só reagenda o dia
+        // seguinte, sem abrir tela nem tocar (ver AlarmScheduler).
+        if (intent.action == AlarmScheduler.ACTION_RESCHEDULE) {
+            AlarmScheduler.schedule(context, forceNextDay = true)
+            return
+        }
         val isSunrise = intent.action == AlarmScheduler.ACTION_SUNRISE_START
         val main = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
@@ -52,16 +56,16 @@ class AlarmReceiver : BroadcastReceiver() {
         }
 
         // Reagenda para o dia seguinte: sem isso o alarme era de uso único.
-        // No modo só nascer do sol não há disparo de som, então quem reagenda
-        // é o início do nascer do sol; nos outros modos, o disparo do som.
-        val mode = AlarmPrefs(context).load().mode
+        // Quem reagenda é o disparo do som; no modo só nascer do sol, o
+        // disparo silencioso ACTION_RESCHEDULE na hora do alarme (tratado
+        // no início). O início do nascer do sol NÃO reagenda: com alarme
+        // logo depois da meia-noite ele ainda pertence à noite anterior
+        // e forceNextDay pularia a noite seguinte.
         // Soneca não reagenda o dia seguinte: isso já foi feito no disparo
         // original. Reagendar aqui com forceNextDay depois da meia-noite
         // (alarme 23:55, soneca 00:04) pularia o alarme da noite seguinte.
         val isSnooze = intent.getBooleanExtra(AlarmScheduler.EXTRA_SNOOZE, false)
-        if ((intent.action == AlarmScheduler.ACTION_RING && !isSnooze) ||
-            (isSunrise && mode == AlarmMode.SUNRISE_ONLY)
-        ) {
+        if (intent.action == AlarmScheduler.ACTION_RING && !isSnooze) {
             AlarmScheduler.schedule(context, forceNextDay = true)
         }
     }
