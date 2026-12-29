@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
@@ -42,6 +43,11 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -70,6 +76,64 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+// --- Postel + validação instantânea do horário do alarme ---
+// Aceita o que ele digitar ou colar e conserta na hora, sem bloquear a
+// digitação: vazio mantém o horário atual, um dígito vira dois (7 -> 07),
+// fora da faixa é limitado ao extremo (24 -> 23, 99 -> 59) e colar
+// "7:30", "730" ou "1930" num campo só separa hora e minuto.
+internal fun normalizeAlarmHour(raw: String, fallback: Int): Int =
+    raw.filter { it.isDigit() }.toIntOrNull()?.coerceIn(0, 23)
+        ?: fallback.coerceIn(0, 23)
+
+internal fun normalizeAlarmMinute(raw: String, fallback: Int): Int =
+    raw.filter { it.isDigit() }.toIntOrNull()?.coerceIn(0, 59)
+        ?: fallback.coerceIn(0, 59)
+
+internal fun isAlarmHourOutOfRange(raw: String): Boolean =
+    (raw.filter { it.isDigit() }.toIntOrNull() ?: 0) > 23
+
+internal fun isAlarmMinuteOutOfRange(raw: String): Boolean =
+    (raw.filter { it.isDigit() }.toIntOrNull() ?: 0) > 59
+
+// Colagem/entrada múltipla com 3-4 dígitos vira (hora, minuto); digitação
+// normal de um dígito por vez retorna null e segue campo a campo.
+internal fun splitLooseTimeInput(raw: String, previous: String): Pair<String, String>? {
+    val digits = raw.filter { it.isDigit() }
+    if (digits.length !in 3..4) return null
+    // Digitação normal acrescenta um dígito ao valor anterior ("07" -> "071"
+    // não separa); colar por cima substitui ("07" -> "730" separa 7:30).
+    val isPaste = raw.length - previous.length > 1 || !raw.startsWith(previous)
+    if (!isPaste) return null
+    return digits.dropLast(2) to digits.takeLast(2)
+}
+
+internal fun formatAlarmField(value: Int): String = "%02d".format(value)
+
+// Opção pré-selecionada bem visível (efeito padrão + reação imediata):
+// a escolhida fica vermelho-escura, em negrito e com ●; as outras, cinza
+// com ○. Tocar troca a marca na hora, sem esperar salvar.
+@Composable
+private fun OptionButton(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Button(
+        onClick = onClick,
+        modifier = modifier,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (selected) Color(0xFF7A1408) else Color(0xFF222222),
+            contentColor = Color.White
+        )
+    ) {
+        Text(
+            text = if (selected) "● $label" else "○ $label",
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+        )
+    }
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -120,10 +184,14 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
     var sunriseDurationSec by remember { mutableStateOf(settings.sunriseMinutes * 60) }
     var ringtone by remember { mutableStateOf<Ringtone?>(null) }
 
-    fun save(s: AlarmSettings) {
+    // UI otimista + regra dos 0,1s: o estado visual muda na hora, antes de
+    // persistir/agendar. Ajuste que não muda o alarme (brilho, fundo,
+    // formato, tela ligada) não reagenda nada — arrastar o slider de
+    // brilho não pode ficar cancelando e recriando alarmes a cada tick.
+    fun save(s: AlarmSettings, rescheduleAlarm: Boolean = true) {
         settings = s
         prefs.save(s)
-        AlarmScheduler.schedule(context)
+        if (rescheduleAlarm) AlarmScheduler.schedule(context)
     }
 
     fun applyScreenBrightness(value: Float) {
@@ -329,10 +397,21 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
     }
 
     if (showAlarmDialog) {
+        // Padrões pré-selecionados: abre com hora, modo e ativado atuais
+        // já marcados — ele só confirma ou troca, nada abre sem seleção.
         var tmpHourStr by remember { mutableStateOf("%02d".format(settings.hour)) }
         var tmpMinuteStr by remember { mutableStateOf("%02d".format(settings.minute)) }
         var tmpMode by remember { mutableStateOf(settings.mode) }
         var tmpEnabled by remember { mutableStateOf(settings.enabled) }
+        val minuteFocus = remember { FocusRequester() }
+        val focusManager = LocalFocusManager.current
+        // Validação instantânea: marca fora da faixa enquanto digita,
+        // sem bloquear; a prévia mostra o horário já consertado (Postel).
+        val hourInvalid = isAlarmHourOutOfRange(tmpHourStr)
+        val minuteInvalid = isAlarmMinuteOutOfRange(tmpMinuteStr)
+        val normalizedHour = normalizeAlarmHour(tmpHourStr, settings.hour)
+        val normalizedMinute = normalizeAlarmMinute(tmpMinuteStr, settings.minute)
+        val normalizedTime = "%02d:%02d".format(normalizedHour, normalizedMinute)
         AlertDialog(
             onDismissRequest = { showAlarmDialog = false },
             title = { Text("Despertador", fontSize = 20.sp, fontWeight = FontWeight.Bold) },
@@ -342,32 +421,91 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
                     verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
                     Text("Hora do alarme", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Text("Digite a hora, só números", fontSize = 14.sp)
+                    Text("Digite a hora, só números. Pode colar 7:30 que eu separo.", fontSize = 14.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = tmpHourStr,
                             onValueChange = { v ->
-                                val digits = v.filter { it.isDigit() }.take(2)
-                                tmpHourStr = digits
+                                val split = splitLooseTimeInput(v, tmpHourStr)
+                                if (split != null) {
+                                    tmpHourStr = split.first
+                                    tmpMinuteStr = split.second
+                                    focusManager.clearFocus()
+                                } else {
+                                    val digits = v.filter { it.isDigit() }.take(2)
+                                    val wasComplete = tmpHourStr.length >= 2
+                                    tmpHourStr = digits
+                                    if (digits.length == 2 && !wasComplete) minuteFocus.requestFocus()
+                                }
                             },
                             label = { Text("Hora") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            isError = hourInvalid,
+                            supportingText = {
+                                Text(
+                                    when {
+                                        hourInvalid -> "Hora vai de 0 a 23"
+                                        tmpHourStr.isEmpty() -> "Vazio mantém ${formatAlarmField(settings.hour)}"
+                                        else -> "0 a 23"
+                                    }
+                                )
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                            keyboardActions = KeyboardActions(onNext = { minuteFocus.requestFocus() }),
                             singleLine = true,
-                            modifier = Modifier.width(96.dp)
+                            modifier = Modifier.width(104.dp).onFocusChanged { state ->
+                                if (!state.isFocused) {
+                                    tmpHourStr = formatAlarmField(normalizeAlarmHour(tmpHourStr, settings.hour))
+                                }
+                            }
                         )
                         Text(":", fontSize = 24.sp, fontWeight = FontWeight.Bold)
                         OutlinedTextField(
                             value = tmpMinuteStr,
                             onValueChange = { v ->
-                                val digits = v.filter { it.isDigit() }.take(2)
-                                tmpMinuteStr = digits
+                                val split = splitLooseTimeInput(v, tmpMinuteStr)
+                                if (split != null) {
+                                    tmpHourStr = split.first
+                                    tmpMinuteStr = split.second
+                                    focusManager.clearFocus()
+                                } else {
+                                    val digits = v.filter { it.isDigit() }.take(2)
+                                    val wasComplete = tmpMinuteStr.length >= 2
+                                    tmpMinuteStr = digits
+                                    if (digits.length == 2 && !wasComplete) focusManager.clearFocus()
+                                }
                             },
                             label = { Text("Min") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            isError = minuteInvalid,
+                            supportingText = {
+                                Text(
+                                    when {
+                                        minuteInvalid -> "Minuto vai de 0 a 59"
+                                        tmpMinuteStr.isEmpty() -> "Vazio mantém ${formatAlarmField(settings.minute)}"
+                                        else -> "0 a 59"
+                                    }
+                                )
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                             singleLine = true,
-                            modifier = Modifier.width(96.dp)
+                            modifier = Modifier.width(104.dp)
+                                .focusRequester(minuteFocus)
+                                .onFocusChanged { state ->
+                                    if (!state.isFocused) {
+                                        tmpMinuteStr = formatAlarmField(normalizeAlarmMinute(tmpMinuteStr, settings.minute))
+                                    }
+                                }
                         )
                     }
+                    Text(
+                        text = if (hourInvalid || minuteInvalid) {
+                            "Fora da faixa: ao salvar ajusto para $normalizedTime"
+                        } else {
+                            "Ao salvar: $normalizedTime"
+                        },
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                     Text("Modo do alarme", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(
@@ -375,14 +513,12 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
                             AlarmMode.SUNRISE_ONLY to "Só nascer do sol (só luz)",
                             AlarmMode.BOTH to "Os dois (luz + som)"
                         ).forEach { (mode, label) ->
-                            Button(
-                                onClick = { tmpMode = mode },
+                            OptionButton(
+                                label = label,
+                                selected = tmpMode == mode,
                                 modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (tmpMode == mode) Color(0xFF3A0D08) else Color(0xFF222222),
-                                    contentColor = Color.White
-                                )
-                            ) { Text(if (tmpMode == mode) "● $label" else "○ $label") }
+                                onClick = { tmpMode = mode }
+                            )
                         }
                     }
                     Row(
@@ -395,13 +531,18 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
                     }
                     Button(
                         onClick = {
-                            val h = (tmpHourStr.toIntOrNull() ?: settings.hour).coerceIn(0, 23)
-                            val m = (tmpMinuteStr.toIntOrNull() ?: settings.minute).coerceIn(0, 59)
-                            save(settings.copy(hour = h, minute = m, enabled = tmpEnabled, mode = tmpMode))
+                            save(
+                                settings.copy(
+                                    hour = normalizedHour,
+                                    minute = normalizedMinute,
+                                    enabled = tmpEnabled,
+                                    mode = tmpMode
+                                )
+                            )
                             showAlarmDialog = false
                         },
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("Salvar alarme") }
+                    ) { Text("Salvar alarme • $normalizedTime") }
                 }
             },
             confirmButton = { TextButton(onClick = { showAlarmDialog = false }) { Text("Fechar") } }
@@ -420,35 +561,41 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Fundo do mostrador", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
-                                onClick = { save(settings.copy(backgroundReddish = false)) },
-                                modifier = Modifier.weight(1f)
-                            ) { Text(if (!settings.backgroundReddish) "● Preto" else "Preto") }
-                            Button(
-                                onClick = { save(settings.copy(backgroundReddish = true)) },
-                                modifier = Modifier.weight(1f)
-                            ) { Text(if (settings.backgroundReddish) "● Avermelhado" else "Avermelhado") }
+                            OptionButton(
+                                label = "Preto",
+                                selected = !settings.backgroundReddish,
+                                modifier = Modifier.weight(1f),
+                                onClick = { save(settings.copy(backgroundReddish = false), rescheduleAlarm = false) }
+                            )
+                            OptionButton(
+                                label = "Avermelhado",
+                                selected = settings.backgroundReddish,
+                                modifier = Modifier.weight(1f),
+                                onClick = { save(settings.copy(backgroundReddish = true), rescheduleAlarm = false) }
+                            )
                         }
                     }
 
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Brilho do mostrador: ${(settings.displayBrightness * 100).toInt()}%", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Slider(value = settings.displayBrightness, onValueChange = { save(settings.copy(displayBrightness = it)) }, valueRange = 0.2f..1f)
+                        Slider(value = settings.displayBrightness, onValueChange = { save(settings.copy(displayBrightness = it), rescheduleAlarm = false) }, valueRange = 0.2f..1f)
                     }
 
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Brilho da tela: ${(settings.brightness * 100).toInt()}%", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Slider(value = settings.brightness, onValueChange = { save(settings.copy(brightness = it)) }, valueRange = 0.1f..1f)
+                        Slider(value = settings.brightness, onValueChange = { save(settings.copy(brightness = it), rescheduleAlarm = false) }, valueRange = 0.1f..1f)
                     }
 
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Nascer do sol: ${settings.sunriseMinutes} min antes do alarme", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             listOf(20, 30, 40).forEach { d ->
-                                Button(
-                                    onClick = { save(settings.copy(sunriseMinutes = d)) },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text(if (settings.sunriseMinutes == d) "● $d min" else "$d min") }
+                                OptionButton(
+                                    label = "$d min",
+                                    selected = settings.sunriseMinutes == d,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { save(settings.copy(sunriseMinutes = d)) }
+                                )
                             }
                         }
                     }
@@ -459,7 +606,7 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Formato 24h", fontSize = 16.sp)
-                        Switch(checked = settings.is24h, onCheckedChange = { save(settings.copy(is24h = it)) })
+                        Switch(checked = settings.is24h, onCheckedChange = { save(settings.copy(is24h = it), rescheduleAlarm = false) })
                     }
 
                     Row(
@@ -468,7 +615,7 @@ fun RadioRelogioApp(startSunrise: Boolean, startRing: Boolean) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Manter tela ligada", fontSize = 16.sp)
-                        Switch(checked = settings.keepScreenOn, onCheckedChange = { save(settings.copy(keepScreenOn = it)) })
+                        Switch(checked = settings.keepScreenOn, onCheckedChange = { save(settings.copy(keepScreenOn = it), rescheduleAlarm = false) })
                     }
                 }
             },
